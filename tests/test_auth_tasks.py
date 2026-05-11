@@ -1,0 +1,108 @@
+from fastapi.testclient import TestClient
+
+
+def register_and_login(client: TestClient, email: str) -> dict[str, str]:
+    response = client.post(
+        "/auth/register",
+        json={"email": email, "password": "password123"},
+    )
+    assert response.status_code == 201
+
+    response = client.post(
+        "/auth/login",
+        data={"username": email, "password": "password123"},
+    )
+    assert response.status_code == 200
+    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+
+
+def test_register_login_and_me(client: TestClient) -> None:
+    headers = register_and_login(client, "me@example.com")
+
+    response = client.get("/auth/me", headers=headers)
+
+    assert response.status_code == 200
+    assert response.json()["email"] == "me@example.com"
+
+
+def test_task_crud_search_and_permissions(client: TestClient) -> None:
+    alice_headers = register_and_login(client, "alice@example.com")
+    bob_headers = register_and_login(client, "bob@example.com")
+
+    response = client.post(
+        "/tasks",
+        headers=alice_headers,
+        json={
+            "title": "Learn FastAPI",
+            "description": "Build task CRUD with SQLAlchemy",
+            "priority": 2,
+        },
+    )
+    assert response.status_code == 201
+    task_id = response.json()["id"]
+
+    response = client.get(f"/tasks/{task_id}", headers=bob_headers)
+    assert response.status_code == 404
+
+    response = client.patch(
+        f"/tasks/{task_id}",
+        headers=alice_headers,
+        json={"status": "done", "priority": 1},
+    )
+    assert response.status_code == 200
+    assert response.json()["status"] == "done"
+    assert response.json()["priority"] == 1
+
+    response = client.get("/tasks?q=sqlalchemy&page=1&size=10", headers=alice_headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 1
+    assert response.json()["items"][0]["id"] == task_id
+
+    response = client.get("/tasks", headers=bob_headers)
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+
+
+def test_attachment_upload_download_and_delete(
+    client: TestClient,
+    token_headers: dict[str, str],
+) -> None:
+    response = client.post(
+        "/tasks",
+        headers=token_headers,
+        json={"title": "Task with file", "description": "Upload a note"},
+    )
+    assert response.status_code == 201
+    task_id = response.json()["id"]
+
+    response = client.post(
+        f"/tasks/{task_id}/attachments",
+        headers=token_headers,
+        files={"file": ("note.txt", b"hello attachment", "text/plain")},
+    )
+    assert response.status_code == 201
+    attachment_id = response.json()["id"]
+    assert response.json()["filename"] == "note.txt"
+    assert response.json()["size"] == len(b"hello attachment")
+
+    response = client.get(f"/tasks/{task_id}/attachments", headers=token_headers)
+    assert response.status_code == 200
+    assert len(response.json()) == 1
+
+    response = client.get(
+        f"/tasks/{task_id}/attachments/{attachment_id}/download",
+        headers=token_headers,
+    )
+    assert response.status_code == 200
+    assert response.content == b"hello attachment"
+
+    response = client.delete(
+        f"/tasks/{task_id}/attachments/{attachment_id}",
+        headers=token_headers,
+    )
+    assert response.status_code == 204
+
+    response = client.get(f"/tasks/{task_id}/attachments", headers=token_headers)
+    assert response.status_code == 200
+    assert response.json() == []
+

@@ -1,0 +1,15 @@
+services:
+  api:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      APP_NAME: Task Manager API
+      DATABASE_URL: sqlite:////data/task_manager.db
+      JWT_SECRET_KEY: change-this-in-real-projects-at-least-32-bytes
+      UPLOAD_DIR: /data/uploads
+    volumes:
+      - task_data:/data
+
+volumes:
+  task_data:

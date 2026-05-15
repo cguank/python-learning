@@ -15,7 +15,7 @@ class Settings(BaseSettings):
     first_admin_email: str | None = None
     first_admin_password: str | None = None
     allowed_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
+        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173","*"]
     )
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")

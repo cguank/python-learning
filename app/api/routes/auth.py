@@ -1,11 +1,15 @@
-from fastapi import APIRouter, Depends, status
+from typing import Annotated
+
+from fastapi import APIRouter, Cookie, Depends, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.api.deps import CurrentUser, DbSession
+from app.api.deps import CurrentUser, DbSession, TokenText
+from app.core.config import settings
 from app.models.user import User
 from app.schemas.auth import Token
 from app.schemas.user import UserCreate, UserRead
 from app.services.auth import AuthService
+from app.services.exceptions import AuthenticationError
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -18,14 +22,52 @@ def register(user_in: UserCreate, db: DbSession) -> User:
 @router.post("/login", response_model=Token)
 def login(
     db: DbSession,
+    response: Response,
     form_data: OAuth2PasswordRequestForm = Depends(),
 ) -> Token:
-    return AuthService(db).login(
+    set_token_response_headers(response)
+    token_pair = AuthService(db).login(
         email=form_data.username,
         password=form_data.password,
     )
+    set_refresh_token_cookie(response, token_pair.refresh_token)
+    return Token(access_token=token_pair.access_token)
+
+
+@router.post("/refresh", response_model=Token)
+def refresh_token(
+    db: DbSession,
+    response: Response,
+    refresh_token_cookie: Annotated[
+        str | None,
+        Cookie(alias=settings.refresh_token_cookie_name),
+    ] = None,
+) -> Token:
+    if refresh_token_cookie is None:
+        raise AuthenticationError()
+
+    set_token_response_headers(response)
+    return AuthService(db).refresh(refresh_token=refresh_token_cookie)
 
 
 @router.get("/me", response_model=UserRead)
-def read_me(current_user: CurrentUser) -> User:
+def read_me(current_user: CurrentUser, token: TokenText) -> User:
+    print(f'token {token}')
     return current_user
+
+
+def set_token_response_headers(response: Response) -> None:
+    response.headers["Cache-Control"] = "no-store"
+    response.headers["Pragma"] = "no-cache"
+
+
+def set_refresh_token_cookie(response: Response, refresh_token: str) -> None:
+    response.set_cookie(
+        key=settings.refresh_token_cookie_name,
+        value=refresh_token,
+        max_age=settings.refresh_token_expire_days * 24 * 60 * 60,
+        httponly=True,
+        secure=settings.refresh_token_cookie_secure,
+        samesite=settings.refresh_token_cookie_samesite,
+        path="/auth/refresh",
+    )

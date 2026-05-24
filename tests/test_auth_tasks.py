@@ -1,4 +1,9 @@
+from datetime import timedelta
+
 from fastapi.testclient import TestClient
+
+from app.core.config import settings
+from app.core.security import create_refresh_token
 
 
 def register_and_login(client: TestClient, email: str) -> dict[str, str]:
@@ -13,7 +18,12 @@ def register_and_login(client: TestClient, email: str) -> dict[str, str]:
         data={"username": email, "password": "password123"},
     )
     assert response.status_code == 200
-    return {"Authorization": f"Bearer {response.json()['access_token']}"}
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+    token = response.json()
+    assert "refresh_token" not in token
+    assert response.cookies[settings.refresh_token_cookie_name]
+    return {"Authorization": f"Bearer {token['access_token']}"}
 
 
 def test_register_login_and_me(client: TestClient) -> None:
@@ -23,6 +33,60 @@ def test_register_login_and_me(client: TestClient) -> None:
 
     assert response.status_code == 200
     assert response.json()["email"] == "me@example.com"
+
+
+def test_refresh_token_flow(client: TestClient) -> None:
+    response = client.post(
+        "/auth/register",
+        json={"email": "refresh@example.com", "password": "password123"},
+    )
+    assert response.status_code == 201
+
+    response = client.post(
+        "/auth/login",
+        data={"username": "refresh@example.com", "password": "password123"},
+    )
+    assert response.status_code == 200
+    login_token = response.json()
+    assert "refresh_token" not in login_token
+    assert response.cookies[settings.refresh_token_cookie_name]
+
+    response = client.post("/auth/refresh")
+    assert response.status_code == 200
+    assert response.headers["cache-control"] == "no-store"
+    assert response.headers["pragma"] == "no-cache"
+    refreshed_token = response.json()
+    assert refreshed_token["access_token"]
+    assert "refresh_token" not in refreshed_token
+
+    response = client.get(
+        "/auth/me",
+        headers={"Authorization": f"Bearer {refreshed_token['access_token']}"},
+    )
+    assert response.status_code == 200
+    assert response.json()["email"] == "refresh@example.com"
+
+    client.cookies.set(settings.refresh_token_cookie_name, login_token["access_token"])
+    response = client.post("/auth/refresh")
+    assert response.status_code == 401
+
+
+def test_expired_refresh_token_is_rejected(client: TestClient) -> None:
+    response = client.post(
+        "/auth/register",
+        json={"email": "expired-refresh@example.com", "password": "password123"},
+    )
+    assert response.status_code == 201
+
+    expired_refresh_token = create_refresh_token(
+        subject=str(response.json()["id"]),
+        expires_delta=timedelta(seconds=-1),
+    )
+    client.cookies.set(settings.refresh_token_cookie_name, expired_refresh_token)
+
+    response = client.post("/auth/refresh")
+
+    assert response.status_code == 401
 
 
 def test_task_crud_search_and_permissions(client: TestClient) -> None:
@@ -105,4 +169,3 @@ def test_attachment_upload_download_and_delete(
     response = client.get(f"/tasks/{task_id}/attachments", headers=token_headers)
     assert response.status_code == 200
     assert response.json() == []
-

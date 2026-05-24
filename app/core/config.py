@@ -6,16 +6,20 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "Task Manager API"
-    database_url: str = "sqlite:///./task_manager.db"
+    database_url: str = "mysql+pymysql://root:root@127.0.0.1/test?charset=utf8"
     jwt_secret_key: str = "change-this-in-real-projects-at-least-32-bytes"
     jwt_algorithm: str = "HS256"
     access_token_expire_minutes: int = 60
+    refresh_token_expire_days: int = 7
+    refresh_token_cookie_name: str = "refresh_token"
+    refresh_token_cookie_secure: bool = False
+    refresh_token_cookie_samesite: str = "lax"
     upload_dir: str = "uploads"
     max_upload_size: int = 5 * 1024 * 1024
     first_admin_email: str | None = None
     first_admin_password: str | None = None
     allowed_origins: list[str] = Field(
-        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173","*"]
+        default_factory=lambda: ["http://localhost:3000", "http://localhost:5173"]
     )
 
     model_config = SettingsConfigDict(env_file=".env", env_file_encoding="utf-8")

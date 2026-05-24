@@ -9,6 +9,7 @@ import jwt
 from app.core.config import settings
 
 PASSWORD_ALGORITHM = "pbkdf2_sha256"
+# hash后的结果，不断hahs，hash260000轮
 PASSWORD_ITERATIONS = 260_000
 
 
@@ -51,10 +52,41 @@ def create_access_token(subject: str, expires_delta: timedelta | None = None) ->
         "sub": subject,
         "iat": int(now.timestamp()),
         "exp": expire,
+        "type": "access",
+    }
+    return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
+
+
+def create_refresh_token(subject: str, expires_delta: timedelta | None = None) -> str:
+    now = datetime.now(UTC)
+    expire = now + (expires_delta or timedelta(days=settings.refresh_token_expire_days))
+    payload: dict[str, Any] = {
+        "sub": subject,
+        "iat": int(now.timestamp()),
+        "exp": expire,
+        "type": "refresh",
     }
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
 def decode_access_token(token: str) -> dict[str, Any]:
-    return jwt.decode(token, settings.jwt_secret_key, algorithms=[settings.jwt_algorithm])
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+    )
+    if payload.get("type") == "refresh":
+        raise jwt.InvalidTokenError("Invalid access token")
+    return payload
 
+
+def decode_refresh_token(token: str) -> dict[str, Any]:
+    payload = jwt.decode(
+        token,
+        settings.jwt_secret_key,
+        algorithms=[settings.jwt_algorithm],
+        options={"require": ["sub", "iat", "exp", "type"]},
+    )
+    if payload.get("type") != "refresh":
+        raise jwt.InvalidTokenError("Invalid refresh token")
+    return payload

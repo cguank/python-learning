@@ -13,6 +13,10 @@ PASSWORD_ALGORITHM = "pbkdf2_sha256"
 PASSWORD_ITERATIONS = 260_000
 
 
+def generate_token_id() -> str:
+    return secrets.token_urlsafe(32)
+
+
 def hash_password(password: str) -> str:
     salt = secrets.token_hex(16)
     digest = hashlib.pbkdf2_hmac(
@@ -43,13 +47,18 @@ def verify_password(password: str, password_hash: str) -> bool:
     return hmac.compare_digest(actual_digest, expected_digest)
 
 
-def create_access_token(subject: str, expires_delta: timedelta | None = None) -> str:
+def create_access_token(
+    subject: str,
+    sid: str,
+    expires_delta: timedelta | None = None,
+) -> str:
     now = datetime.now(UTC)
     expire = now + (
         expires_delta or timedelta(minutes=settings.access_token_expire_minutes)
     )
     payload: dict[str, Any] = {
         "sub": subject,
+        "sid": sid,
         "iat": int(now.timestamp()),
         "exp": expire,
         "type": "access",
@@ -57,11 +66,18 @@ def create_access_token(subject: str, expires_delta: timedelta | None = None) ->
     return jwt.encode(payload, settings.jwt_secret_key, algorithm=settings.jwt_algorithm)
 
 
-def create_refresh_token(subject: str, expires_delta: timedelta | None = None) -> str:
+def create_refresh_token(
+    subject: str,
+    sid: str,
+    jti: str,
+    expires_delta: timedelta | None = None,
+) -> str:
     now = datetime.now(UTC)
     expire = now + (expires_delta or timedelta(days=settings.refresh_token_expire_days))
     payload: dict[str, Any] = {
         "sub": subject,
+        "sid": sid,
+        "jti": jti,
         "iat": int(now.timestamp()),
         "exp": expire,
         "type": "refresh",
@@ -74,8 +90,10 @@ def decode_access_token(token: str) -> dict[str, Any]:
         token,
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
+        options={"require": ["sub", "sid", "iat", "exp", "type"]},
     )
-    if payload.get("type") == "refresh":
+    print(f'payload {payload}')
+    if payload.get("type") != "access":
         raise jwt.InvalidTokenError("Invalid access token")
     return payload
 
@@ -85,7 +103,7 @@ def decode_refresh_token(token: str) -> dict[str, Any]:
         token,
         settings.jwt_secret_key,
         algorithms=[settings.jwt_algorithm],
-        options={"require": ["sub", "iat", "exp", "type"]},
+        options={"require": ["sub", "sid", "jti", "iat", "exp", "type"]},
     )
     if payload.get("type") != "refresh":
         raise jwt.InvalidTokenError("Invalid refresh token")

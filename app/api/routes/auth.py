@@ -3,7 +3,7 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Depends, Response, status
 from fastapi.security import OAuth2PasswordRequestForm
 
-from app.api.deps import CurrentUser, DbSession, TokenText
+from app.api.deps import CurrentAdminUser, CurrentUser, DbSession
 from app.core.config import settings
 from app.models.user import User
 from app.schemas.auth import Token
@@ -47,13 +47,19 @@ def refresh_token(
         raise AuthenticationError()
 
     set_token_response_headers(response)
-    return AuthService(db).refresh(refresh_token=refresh_token_cookie)
+    token_pair = AuthService(db).refresh(refresh_token=refresh_token_cookie)
+    set_refresh_token_cookie(response, token_pair.refresh_token)
+    return Token(access_token=token_pair.access_token)
 
 
 @router.get("/me", response_model=UserRead)
-def read_me(current_user: CurrentUser, token: TokenText) -> User:
-    print(f'token {token}')
+def read_me(current_user: CurrentUser) -> User:
     return current_user
+
+
+@router.post("/users/{user_id}/kick", status_code=status.HTTP_204_NO_CONTENT)
+def kick_user(user_id: int, _current_admin: CurrentAdminUser, db: DbSession) -> None:
+    AuthService(db).kick_user(user_id=user_id)
 
 
 def set_token_response_headers(response: Response) -> None:

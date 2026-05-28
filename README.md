@@ -117,3 +117,5 @@ curl -X POST http://127.0.0.1:8000/tasks/1/attachments \
   -H "Authorization: Bearer <TOKEN>" \
   -F "file=@README.md"
 ```
+
+TODO add logger

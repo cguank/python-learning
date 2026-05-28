@@ -11,9 +11,11 @@ _test_dir = Path(_test_root.name)
 os.environ["DATABASE_URL"] = f"sqlite:///{_test_dir / 'test.db'}"
 os.environ["UPLOAD_DIR"] = str(_test_dir / "uploads")
 os.environ["JWT_SECRET_KEY"] = "test-secret-at-least-32-bytes-long"
+os.environ["REDIS_URL"] = "memory://"
 
 from app.db.session import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402
+from app.services.token_sessions import get_token_session_store  # noqa: E402
 
 
 @pytest.fixture(autouse=True)
@@ -21,6 +23,10 @@ def reset_database() -> None:
     Base.metadata.drop_all(bind=engine)
     Base.metadata.create_all(bind=engine)
     Path(os.environ["UPLOAD_DIR"]).mkdir(parents=True, exist_ok=True)
+    store = get_token_session_store()
+    clear = getattr(store, "clear", None)
+    if clear is not None:
+        clear()
 
 
 @pytest.fixture()

@@ -7,9 +7,15 @@ services:
       APP_NAME: Task Manager API
       DATABASE_URL: sqlite:////data/task_manager.db
       JWT_SECRET_KEY: change-this-in-real-projects-at-least-32-bytes
+      REDIS_URL: redis://redis:6379/0
       UPLOAD_DIR: /data/uploads
     volumes:
       - task_data:/data
+    depends_on:
+      - redis
+
+  redis:
+    image: redis:7-alpine
 
 volumes:
   task_data:

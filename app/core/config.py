@@ -14,6 +14,8 @@ class Settings(BaseSettings):
     refresh_token_cookie_name: str = "refresh_token"
     refresh_token_cookie_secure: bool = False
     refresh_token_cookie_samesite: str = "lax"
+    redis_url: str = "redis://localhost:6379/0"
+    redis_key_prefix: str = "task_manager"
     upload_dir: str = "uploads"
     max_upload_size: int = 5 * 1024 * 1024
     first_admin_email: str | None = None

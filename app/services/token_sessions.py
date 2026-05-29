@@ -1,11 +1,20 @@
 from __future__ import annotations
 
 from functools import lru_cache
+import logging
 from threading import RLock
 import time
 from typing import Protocol
 
 from app.core.config import settings
+
+logger = logging.getLogger(__name__)
+
+
+def _short_id(value: str | None) -> str:
+    if value is None:
+        return "-"
+    return value[:8]
 
 
 class RefreshTokenInvalidError(Exception):
@@ -48,7 +57,7 @@ class TokenSessionStore(Protocol):
         ...
 
 
-class  RedisTokenSessionStore:
+class RedisTokenSessionStore:
     _ROTATE_SCRIPT = """
 local user_key = KEYS[1]
 local session_key = KEYS[2]
@@ -118,6 +127,7 @@ return "ok"
 
         self.client = redis.Redis.from_url(redis_url, decode_responses=True)
         self.key_prefix = key_prefix
+        logger.info("redis token session store initialized key_prefix=%s", key_prefix)
 
     def start_session(
         self,
@@ -140,12 +150,29 @@ return "ok"
             ex=ttl_seconds,
         )
         pipe.execute()
+        logger.info(
+            "token session started user_id=%s sid=%s refresh_jti=%s ttl_seconds=%s replaced_sid=%s",
+            user_id,
+            _short_id(sid),
+            _short_id(refresh_jti),
+            ttl_seconds,
+            _short_id(old_sid),
+        )
 
     def is_session_active(self, *, user_id: str, sid: str) -> bool:
         current_sid, session_user = self.client.mget(
             [self._user_session_key(user_id), self._session_key(sid)]
         )
-        return current_sid == sid and session_user == user_id
+        is_active = current_sid == sid and session_user == user_id
+        if not is_active:
+            logger.debug(
+                "token session inactive user_id=%s sid=%s current_sid=%s session_user=%s",
+                user_id,
+                _short_id(sid),
+                _short_id(current_sid),
+                session_user,
+            )
+        return is_active
 
     def rotate_refresh_token(
         self,
@@ -170,9 +197,30 @@ return "ok"
             ttl_seconds,
         )
         if result == "replay":
+            logger.warning(
+                "refresh token replay detected user_id=%s sid=%s old_jti=%s",
+                user_id,
+                _short_id(sid),
+                _short_id(old_jti),
+            )
             raise RefreshTokenReplayError()
         if result != "ok":
+            logger.warning(
+                "refresh token rotation rejected user_id=%s sid=%s old_jti=%s result=%s",
+                user_id,
+                _short_id(sid),
+                _short_id(old_jti),
+                result,
+            )
             raise RefreshTokenInvalidError()
+        logger.info(
+            "refresh token rotated user_id=%s sid=%s old_jti=%s new_jti=%s ttl_seconds=%s",
+            user_id,
+            _short_id(sid),
+            _short_id(old_jti),
+            _short_id(new_jti),
+            ttl_seconds,
+        )
 
     def revoke_session(self, *, user_id: str, sid: str) -> None:
         self.client.eval(
@@ -182,6 +230,7 @@ return "ok"
             self._session_key(sid),
             sid,
         )
+        logger.info("token session revoked user_id=%s sid=%s", user_id, _short_id(sid))
 
     def revoke_user_session(self, *, user_id: str) -> None:
         self.client.eval(
@@ -190,6 +239,7 @@ return "ok"
             self._user_session_key(user_id),
             self._key("session:"),
         )
+        logger.info("user token session revoked user_id=%s", user_id)
 
     def _key(self, name: str) -> str:
         return f"{self.key_prefix}:auth:{name}"
@@ -213,6 +263,7 @@ class MemoryTokenSessionStore:
         self.key_prefix = key_prefix
         self._items: dict[str, tuple[str, float]] = {}
         self._lock = RLock()
+        logger.info("memory token session store initialized key_prefix=%s", key_prefix)
 
     def start_session(
         self,
@@ -233,12 +284,29 @@ class MemoryTokenSessionStore:
                 self._refresh_value("active", user_id, sid),
                 ttl_seconds,
             )
+            logger.info(
+                "token session started user_id=%s sid=%s refresh_jti=%s ttl_seconds=%s replaced_sid=%s",
+                user_id,
+                _short_id(sid),
+                _short_id(refresh_jti),
+                ttl_seconds,
+                _short_id(old_sid),
+            )
 
     def is_session_active(self, *, user_id: str, sid: str) -> bool:
         with self._lock:
             current_sid = self._get(self._user_session_key(user_id))
             session_user = self._get(self._session_key(sid))
-            return current_sid == sid and session_user == user_id
+            is_active = current_sid == sid and session_user == user_id
+            if not is_active:
+                logger.debug(
+                    "token session inactive user_id=%s sid=%s current_sid=%s session_user=%s",
+                    user_id,
+                    _short_id(sid),
+                    _short_id(current_sid),
+                    session_user,
+                )
+            return is_active
 
     def rotate_refresh_token(
         self,
@@ -251,29 +319,60 @@ class MemoryTokenSessionStore:
     ) -> None:
         with self._lock:
             if not self.is_session_active(user_id=user_id, sid=sid):
+                logger.warning(
+                    "refresh token rotation rejected user_id=%s sid=%s old_jti=%s result=invalid_session",
+                    user_id,
+                    _short_id(sid),
+                    _short_id(old_jti),
+                )
                 raise RefreshTokenInvalidError()
 
             old_key = self._refresh_token_key(old_jti)
             old_value = self._get(old_key)
             used_value = self._refresh_value("used", user_id, sid)
             if old_value == used_value:
+                logger.warning(
+                    "refresh token replay detected user_id=%s sid=%s old_jti=%s",
+                    user_id,
+                    _short_id(sid),
+                    _short_id(old_jti),
+                )
                 self.revoke_session(user_id=user_id, sid=sid)
                 raise RefreshTokenReplayError()
 
             active_value = self._refresh_value("active", user_id, sid)
             if old_value != active_value:
+                logger.warning(
+                    "refresh token rotation rejected user_id=%s sid=%s old_jti=%s result=invalid_token",
+                    user_id,
+                    _short_id(sid),
+                    _short_id(old_jti),
+                )
                 raise RefreshTokenInvalidError()
 
             self._set(old_key, used_value, ttl_seconds)
             self._set(self._refresh_token_key(new_jti), active_value, ttl_seconds)
             self._set(self._user_session_key(user_id), sid, ttl_seconds)
             self._set(self._session_key(sid), user_id, ttl_seconds)
+            logger.info(
+                "refresh token rotated user_id=%s sid=%s old_jti=%s new_jti=%s ttl_seconds=%s",
+                user_id,
+                _short_id(sid),
+                _short_id(old_jti),
+                _short_id(new_jti),
+                ttl_seconds,
+            )
 
     def revoke_session(self, *, user_id: str, sid: str) -> None:
         with self._lock:
             if self._get(self._user_session_key(user_id)) == sid:
                 self._delete(self._user_session_key(user_id))
             self._delete(self._session_key(sid))
+            logger.info(
+                "token session revoked user_id=%s sid=%s",
+                user_id,
+                _short_id(sid),
+            )
 
     def revoke_user_session(self, *, user_id: str) -> None:
         with self._lock:
@@ -281,10 +380,16 @@ class MemoryTokenSessionStore:
             if sid:
                 self._delete(self._session_key(sid))
                 self._delete(self._user_session_key(user_id))
+            logger.info(
+                "user token session revoked user_id=%s sid=%s",
+                user_id,
+                _short_id(sid),
+            )
 
     def clear(self) -> None:
         with self._lock:
             self._items.clear()
+            logger.debug("memory token session store cleared")
 
     def _set(self, key: str, value: str, ttl_seconds: int) -> None:
         self._items[key] = (value, time.monotonic() + ttl_seconds)

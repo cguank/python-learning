@@ -8,8 +8,11 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.api.errors import register_exception_handlers
 from app.api.routes import auth, health, tasks
 from app.core.config import settings
+from app.core.logging import configure_logging
 from app.db.bootstrap import bootstrap_first_admin
 from app.db.session import create_db_and_tables
+
+configure_logging(settings.log_level)
 
 
 @asynccontextmanager

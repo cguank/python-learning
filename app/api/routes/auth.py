@@ -33,7 +33,7 @@ def login(
     set_refresh_token_cookie(response, token_pair.refresh_token)
     return Token(access_token=token_pair.access_token)
 
-
+# refresh token没有验证redis
 @router.post("/refresh", response_model=Token)
 def refresh_token(
     db: DbSession,

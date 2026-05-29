@@ -1,3 +1,5 @@
+import logging
+
 import jwt
 from sqlalchemy.orm import Session
 
@@ -21,6 +23,16 @@ from app.services.token_sessions import (
     get_token_session_store,
 )
 
+logger = logging.getLogger(__name__)
+
+
+def _mask_email(email: str) -> str:
+    name, separator, domain = email.partition("@")
+    if not separator:
+        return "***"
+    visible = name[:2] if len(name) > 2 else name[:1]
+    return f"{visible}***@{domain}"
+
 
 class AuthService:
     def __init__(self, db: Session) -> None:
@@ -31,6 +43,10 @@ class AuthService:
     def register(self, user_in: UserCreate) -> User:
         email = user_in.email.lower()
         if self.users.get_by_email(email):
+            logger.warning(
+                "registration rejected email=%s reason=email_exists",
+                _mask_email(email),
+            )
             raise ConflictError("Email already registered")
 
         user = self.users.create(
@@ -39,13 +55,20 @@ class AuthService:
         )
         self.db.commit()
         self.db.refresh(user)
+        logger.info("user registered user_id=%s email=%s", user.id, _mask_email(email))
         return user
 
     def login(self, *, email: str, password: str) -> TokenPair:
+        logger.info("login requested email=%s", _mask_email(email))
         user = self.users.get_by_email(email)
         if user is None or not verify_password(password, user.hashed_password):
+            logger.warning(
+                "login rejected email=%s reason=invalid_credentials",
+                _mask_email(email),
+            )
             raise AuthenticationError("Incorrect email or password")
 
+        logger.info("login accepted user_id=%s email=%s", user.id, _mask_email(email))
         return self._create_token_pair(user)
 
     def refresh(self, *, refresh_token: str) -> TokenPair:
@@ -72,6 +95,7 @@ class AuthService:
                 new_jti=new_jti,
                 ttl_seconds=self._refresh_token_ttl_seconds(),
             )
+            logger.info("refresh token accepted user_id=%s sid=%s", user_id, sid[:8])
         except (
             jwt.PyJWTError,
             TypeError,
@@ -79,6 +103,7 @@ class AuthService:
             RefreshTokenInvalidError,
             RefreshTokenReplayError,
         ) as exc:
+            logger.warning("refresh token rejected reason=%s", exc.__class__.__name__)
             raise AuthenticationError() from exc
 
         return TokenPair(
@@ -89,8 +114,13 @@ class AuthService:
     def kick_user(self, *, user_id: int) -> None:
         user = self.users.get_by_id(user_id)
         if user is None:
+            logger.warning(
+                "kick user rejected user_id=%s reason=user_not_found",
+                user_id,
+            )
             raise NotFoundError("User not found")
         self.token_sessions.revoke_user_session(user_id=str(user_id))
+        logger.info("user kicked user_id=%s", user_id)
 
     def _create_token_pair(self, user: User) -> TokenPair:
         subject = str(user.id)
@@ -100,8 +130,9 @@ class AuthService:
             user_id=subject,
             sid=sid,
             refresh_jti=refresh_jti,
-            ttl_seconds=self._refresh_token_ttl_seconds(),
+            ttl_seconds=60*60,
         )
+        logger.info("token pair issued user_id=%s sid=%s", subject, sid[:8])
         return TokenPair(
             access_token=create_access_token(subject=subject, sid=sid),
             refresh_token=create_refresh_token(

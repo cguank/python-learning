@@ -6,14 +6,15 @@ from pydantic_settings import BaseSettings, SettingsConfigDict
 
 class Settings(BaseSettings):
     app_name: str = "Task Manager API"
+    log_level: str = "INFO"
     database_url: str = "mysql+pymysql://root:root@127.0.0.1/test?charset=utf8"
     jwt_secret_key: str = "change-this-in-real-projects-at-least-32-bytes"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: int = 60
+    access_token_expire_minutes: float = 0.5
     refresh_token_expire_days: int = 7
     refresh_token_cookie_name: str = "refresh_token"
-    refresh_token_cookie_secure: bool = False
-    refresh_token_cookie_samesite: str = "lax"
+    refresh_token_cookie_secure: bool = True
+    refresh_token_cookie_samesite: str = "None"
     redis_url: str = "redis://localhost:6379/0"
     redis_key_prefix: str = "task_manager"
     upload_dir: str = "uploads"

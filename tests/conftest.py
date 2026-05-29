@@ -12,6 +12,8 @@ os.environ["DATABASE_URL"] = f"sqlite:///{_test_dir / 'test.db'}"
 os.environ["UPLOAD_DIR"] = str(_test_dir / "uploads")
 os.environ["JWT_SECRET_KEY"] = "test-secret-at-least-32-bytes-long"
 os.environ["REDIS_URL"] = "memory://"
+os.environ["REFRESH_TOKEN_COOKIE_SECURE"] = "false"
+os.environ["REFRESH_TOKEN_COOKIE_SAMESITE"] = "lax"
 
 from app.db.session import Base, engine  # noqa: E402
 from app.main import app  # noqa: E402

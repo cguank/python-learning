@@ -130,7 +130,7 @@ class AuthService:
             user_id=subject,
             sid=sid,
             refresh_jti=refresh_jti,
-            ttl_seconds=60*60,
+            ttl_seconds=self._refresh_token_ttl_seconds(),
         )
         logger.info("token pair issued user_id=%s sid=%s", subject, sid[:8])
         return TokenPair(

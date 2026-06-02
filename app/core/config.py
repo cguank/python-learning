@@ -10,8 +10,8 @@ class Settings(BaseSettings):
     database_url: str = "mysql+pymysql://root:root@127.0.0.1/test?charset=utf8"
     jwt_secret_key: str = "change-this-in-real-projects-at-least-32-bytes"
     jwt_algorithm: str = "HS256"
-    access_token_expire_minutes: float = 0.5
-    refresh_token_expire_days: int = 7
+    access_token_expire_minutes: float = 5
+    refresh_token_expire_days: int = 2
     refresh_token_cookie_name: str = "refresh_token"
     refresh_token_cookie_secure: bool = True
     refresh_token_cookie_samesite: str = "None"
